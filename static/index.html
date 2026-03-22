@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="抖音无水印解析下载器 - 极速, 极强风控免疫">
+    <title>抖音真境刻痕解析器 (1080P/无水印/全反封禁)</title>
+    <!-- 引入极具黑客与极简设计感的英文字体 Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- 动态发光背景源 -->
+    <div class="background-blob blob-1"></div>
+    <div class="background-blob blob-2"></div>
+    <div class="background-blob blob-3"></div>
+
+    <main class="app-container">
+        <!-- 头部抬头大网格区域 -->
+        <header class="hero-section">
+            <h1 class="main-title">
+                <span class="gradient-text">DouYin</span> <br>
+                Neutron Extractor
+            </h1>
+            <p class="subtitle">利用实机 Chromium 链路物理直连，无水印提档原图直击</p>
+        </header>
+
+        <!-- 主操作毛玻璃面版 -->
+        <section class="glass-panel input-area">
+            <textarea id="urlInput" placeholder="在此处粘贴包含有效 URL 的分享文案或单独链接..." rows="3"></textarea>
+            
+            <div class="action-row">
+                <button id="parseBtn" class="primary-btn">
+                    <span class="btn-text">解密链路 (Decrypt)</span>
+                    <!-- CSS Loading 圈 -->
+                    <span class="spinner hidden"></span>
+                </button>
+            </div>
+        </section>
+
+        <!-- 结果隐没层面板 -->
+        <section id="resultPanel" class="glass-panel result-area hidden">
+            <h2 class="result-title">解析结果 / Extracted Data</h2>
+            
+            <div class="result-content-wrapper">
+                <!-- 我们暂时没有深度爬取封面的话可以只给视频链接播放器 -->
+                <div class="video-preview">
+                    <video id="videoPlayer" controls preload="metadata"></video>
+                </div>
+                
+                <div class="info-block">
+                    <h3 id="videoTitle" class="v-title">等待接入...</h3>
+                    <div class="download-actions">
+                        <!-- 下载动作将借道本地后端防盗链墙下载，或直接重定向 -->
+                        <button id="downloadBtn" class="secondary-btn">
+                            <span class="icon">↓</span> 高速穿透下载
+                        </button>
+                        <button id="copyBtn" class="tertiary-btn">
+                            复制 CDN 直链
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 全局弹窗 Toast 提示 -->
+        <div id="toast" class="toast hidden"></div>
+    </main>
+
+    <script src="/static/script.js"></script>
+</body>
+</html>
