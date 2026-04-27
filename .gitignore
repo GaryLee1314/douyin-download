@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Runtime / local files
+downloads/
+debug_log.txt
+out.txt
+douyin_cookie_str.txt
