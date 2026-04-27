@@ -765,6 +765,11 @@ async def root():
     return FileResponse("static/index.html")
 
 
+@app.get("/favicon.ico")
+async def get_favicon():
+    return FileResponse("static/favicon.png")
+
+
 if __name__ == "__main__":
     import uvicorn
 
