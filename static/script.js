@@ -8,7 +8,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const videoPlayer = document.getElementById("videoPlayer");
     const videoTitle = document.getElementById("videoTitle");
     const downloadBtn = document.getElementById("downloadBtn");
-    const copyBtn = document.getElementById("copyBtn");
     const toast = document.getElementById("toast");
 
     const PARSE_TIMEOUT_MS = 45000;
@@ -109,13 +108,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    copyBtn.addEventListener("click", () => {
-        if (!currentVideoUrl) return;
-        navigator.clipboard
-            .writeText(currentVideoUrl)
-            .then(() => showToast("已复制视频直链"))
-            .catch(() => showToast("复制失败：剪贴板不可用", "error"));
-    });
+
 
     downloadBtn.addEventListener("click", async () => {
         if (!currentVideoUrl || downloadInFlight) return;
