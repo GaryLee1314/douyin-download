@@ -24,6 +24,12 @@
             <h1 class="main-title">
                 <span class="gradient-text">抖音视频下载</span> <br>
             </h1>
+            <div style="margin-top: 15px;">
+                <button id="donate-btn" class="donate-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+                    赞助 / 打赏
+                </button>
+            </div>
         </header>
 
         <!-- 主操作毛玻璃面版 -->
@@ -64,19 +70,51 @@
             </div>
         </section>
 
-        <!-- 赞赏码支持面板 -->
-        <section class="glass-panel support-area">
-            <h3 class="support-title">支持开发者</h3>
-            <p class="support-desc">如果您觉得这个工具好用，请喝杯咖啡吧 ☕</p>
-            <div class="qrcode-wrapper">
-                <img src="/static/WeiXinCode.png" alt="微信赞赏码" class="qrcode-img">
-            </div>
-        </section>
+        <!-- 赞赏码已移至 Modal 中 -->
 
         <!-- 全局弹窗 Toast 提示 -->
         <div id="toast" class="toast hidden"></div>
     </main>
 
+    <!-- 赞赏/打赏 Modal -->
+    <div class="modal-overlay" id="donate-modal-overlay">
+        <div class="donate-modal">
+            <h3>支持本项目 💖</h3>
+            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1.5rem;">
+                如果您觉得这个工具好用，请喝杯咖啡吧 ☕
+            </p>
+            <div class="qr-code-box">
+                <img src="/static/WeiXinCode.png" alt="微信赞赏码" style="width: 200px; height: 200px; display: block; object-fit: contain;">
+            </div>
+            <div>
+                <button class="close-modal" id="close-modal-btn">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const donateBtn = document.getElementById('donate-btn');
+            const modalOverlay = document.getElementById('donate-modal-overlay');
+            const closeModalBtn = document.getElementById('close-modal-btn');
+
+            if(donateBtn && modalOverlay && closeModalBtn) {
+                donateBtn.addEventListener('click', () => {
+                    modalOverlay.classList.add('active');
+                });
+
+                closeModalBtn.addEventListener('click', () => {
+                    modalOverlay.classList.remove('active');
+                });
+
+                modalOverlay.addEventListener('click', (e) => {
+                    if(e.target === modalOverlay) {
+                        modalOverlay.classList.remove('active');
+                    }
+                });
+            }
+        });
+    </script>
     <script src="/static/script.js?v=2"></script>
 </body>
 
