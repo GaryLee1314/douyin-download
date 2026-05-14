@@ -1,5 +1,7 @@
 import asyncio
+import hmac
 import html
+import os
 import re
 import tempfile
 import time
@@ -61,9 +63,26 @@ app = FastAPI(title="抖音视频下载")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # 下载频次限制机制
-DAILY_LIMIT = 3
+DAILY_LIMIT = 10
+MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
+ACCESS_CODE = os.getenv("ACCESS_CODE", "").strip()
 download_records: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 records_lock = threading.Lock()
+
+
+def require_access(request: Request) -> JSONResponse | None:
+    if not ACCESS_CODE:
+        return None
+    provided = (
+        request.headers.get("x-access-code")
+        or request.cookies.get("access_code")
+        or request.query_params.get("access_code")
+        or request.query_params.get("key")
+        or ""
+    )
+    if hmac.compare_digest(provided, ACCESS_CODE):
+        return None
+    return JSONResponse({"code": 401, "msg": "Access code required"}, status_code=401)
 
 def check_download_limit(ip: str) -> tuple[bool, int]:
     today = datetime.now().strftime("%Y-%m-%d")
@@ -643,6 +662,10 @@ async def _download_to_temp_verified(
         total = _parse_total_size(resp.status_code, resp.headers)
         if total is not None:
             expected_total = total
+            if expected_total > MAX_DOWNLOAD_BYTES:
+                await resp.aclose()
+                _safe_unlink(str(tmp_path))
+                raise RuntimeError("视频文件超过 300MB 上限，已停止下载")
 
         mode = "ab" if start_size > 0 and resp.status_code == 206 else "wb"
         try:
@@ -650,6 +673,12 @@ async def _download_to_temp_verified(
                 async for chunk in resp.aiter_bytes(chunk_size=STREAM_CHUNK_SIZE):
                     if chunk:
                         f.write(chunk)
+                        if f.tell() > MAX_DOWNLOAD_BYTES:
+                            raise RuntimeError("视频文件超过 300MB 上限，已停止下载")
+        except RuntimeError:
+            await resp.aclose()
+            _safe_unlink(str(tmp_path))
+            raise
         except Exception:
             await resp.aclose()
             await asyncio.sleep(0.35)
@@ -668,7 +697,7 @@ async def _download_to_temp_verified(
 
 
 @app.post("/api/parse")
-async def parse_video(req: ParseRequest):
+async def parse_video(req: ParseRequest, request: Request):
     input_url = extract_url(req.text)
     if not input_url:
         return JSONResponse({"code": 400, "msg": "未在文本中找到有效分享链接"}, status_code=400)
@@ -694,6 +723,10 @@ async def parse_video(req: ParseRequest):
 
 @app.get("/api/download_check")
 async def download_check(request: Request):
+    denied = require_access(request)
+    if denied:
+        return denied
+
     client_ip = request.client.host if request.client else "unknown"
     fw = request.headers.get("x-forwarded-for")
     if fw:
@@ -706,6 +739,10 @@ async def download_check(request: Request):
 
 @app.get("/api/download")
 async def download_video(request: Request, url: str, download: bool = True):
+    denied = require_access(request)
+    if denied:
+        return denied
+
     if not url:
         return JSONResponse({"code": 400, "msg": "URL 不能为空"}, status_code=400)
     parsed = urllib.parse.urlparse(url)

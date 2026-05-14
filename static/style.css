@@ -451,6 +451,99 @@ button:active {
     color: white;
 }
 
+.download-modal {
+    background: var(--bg-color-main);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    border-radius: 20px;
+    padding: 2rem;
+    width: 90%;
+    max-width: 420px;
+    text-align: left;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+}
+
+.download-modal h3 {
+    margin-bottom: 0.75rem;
+    font-size: 1.4rem;
+}
+
+.download-modal p {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    line-height: 1.6;
+    margin-bottom: 1.25rem;
+}
+
+.download-modal-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.download-modal-actions button,
+.download-modal .close-modal {
+    width: 100%;
+}
+
+.access-modal {
+    background: var(--bg-color-main);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    border-radius: 18px;
+    padding: 1.75rem;
+    width: 90%;
+    max-width: 420px;
+    text-align: left;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+}
+
+.access-modal h3 {
+    margin-bottom: 0.75rem;
+    font-size: 1.35rem;
+}
+
+.access-modal p {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    line-height: 1.6;
+    margin-bottom: 1rem;
+}
+
+.access-modal a {
+    color: #93c5fd;
+    text-decoration: none;
+}
+
+.access-modal a:hover {
+    text-decoration: underline;
+}
+
+.access-modal input {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    color: var(--text-primary);
+    font-size: 1rem;
+    padding: 0.9rem 1rem;
+    outline: none;
+}
+
+.access-modal input:focus {
+    border-color: var(--primary-glow);
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+}
+
+.access-modal-actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+.access-modal-actions button {
+    flex: 1;
+}
+
 /* 移动端适配 (响应式) */
 @media (max-width: 640px) {
     .app-container {

@@ -11,6 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const toast = document.getElementById("toast");
 
     const PARSE_TIMEOUT_MS = 45000;
+    const USE_DIRECT_MEDIA = true;
+    const ACCESS_CODE_KEY = "douyinAccessCode";
     let currentVideoUrl = "";
     let downloadInFlight = false;
 
@@ -33,6 +35,102 @@ document.addEventListener("DOMContentLoaded", () => {
         spinner.classList.add("hidden");
     };
 
+    const setAccessCode = (code) => {
+        const value = (code || "").trim();
+        if (!value) return "";
+        localStorage.setItem(ACCESS_CODE_KEY, value);
+        document.cookie = `access_code=${encodeURIComponent(value)}; path=/; max-age=2592000; SameSite=Lax; Secure`;
+        return value;
+    };
+
+    const getStoredAccessCode = () => {
+        let code = localStorage.getItem(ACCESS_CODE_KEY) || "";
+        if (code) {
+            setAccessCode(code);
+        }
+        return code;
+    };
+
+    const requestAccessCode = () => {
+        const stored = getStoredAccessCode();
+        if (stored) return Promise.resolve(stored);
+
+        return new Promise((resolve) => {
+            const overlay = document.createElement("div");
+            overlay.className = "modal-overlay active";
+            overlay.innerHTML = `
+                <div class="access-modal">
+                    <h3>请输入访问码</h3>
+                    <p>
+                        任意金额捐赠后，请联系
+                        <a href="mailto:li923745997@gmail.com">li923745997@gmail.com</a>
+                        获取访问码。
+                    </p>
+                    <input id="accessCodeInput" type="text" autocomplete="off" placeholder="访问码" />
+                    <div class="access-modal-actions">
+                        <button class="secondary-btn" data-action="confirm">继续下载</button>
+                        <button class="tertiary-btn" data-action="cancel">取消</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(overlay);
+
+            const input = overlay.querySelector("#accessCodeInput");
+            const close = (value = "") => {
+                overlay.remove();
+                resolve(value);
+            };
+            const submit = () => {
+                const value = setAccessCode(input.value);
+                if (!value) {
+                    showToast("请输入访问码", "error");
+                    input.focus();
+                    return;
+                }
+                close(value);
+            };
+
+            overlay.addEventListener("click", (event) => {
+                const action = event.target?.dataset?.action;
+                if (event.target === overlay || action === "cancel") {
+                    close("");
+                    return;
+                }
+                if (action === "confirm") {
+                    submit();
+                }
+            });
+            input.addEventListener("keydown", (event) => {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    submit();
+                }
+            });
+            setTimeout(() => input.focus(), 0);
+        });
+    };
+
+    const clearAccessCode = () => {
+        localStorage.removeItem(ACCESS_CODE_KEY);
+        document.cookie = "access_code=; path=/; max-age=0; SameSite=Lax; Secure";
+    };
+
+    const accessHeaders = (code = getStoredAccessCode()) => {
+        return code ? { "X-Access-Code": code } : {};
+    };
+
+    const withAccessCode = (url) => {
+        getStoredAccessCode();
+        return url;
+    };
+
+    const handleAccessDenied = (response) => {
+        if (response.status !== 401) return false;
+        clearAccessCode();
+        showToast("访问码错误，请重新输入", "error");
+        return true;
+    };
+
     const setVideoPreview = (rawUrl, coverUrl = "") => {
         videoPlayer.pause();
         videoPlayer.removeAttribute("src");
@@ -48,8 +146,9 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        const proxyUrl = `/api/download?download=false&url=${encodeURIComponent(rawUrl)}`;
-        videoPlayer.src = proxyUrl;
+        videoPlayer.src = USE_DIRECT_MEDIA
+            ? rawUrl
+            : `/api/download?download=false&url=${encodeURIComponent(rawUrl)}`;
         videoPlayer.load();
     };
 
@@ -108,6 +207,91 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
+    const openDirectVideo = () => {
+        if (!currentVideoUrl) return;
+        window.open(currentVideoUrl, "_blank", "noopener,noreferrer");
+    };
+
+    const copyVideoLink = async () => {
+        if (!currentVideoUrl) return;
+        try {
+            await navigator.clipboard.writeText(currentVideoUrl);
+            showToast("视频链接已复制");
+        } catch (e) {
+            showToast("复制失败，请长按链接手动复制", "error");
+        }
+    };
+
+    const startProxyDownload = async () => {
+        const code = await requestAccessCode();
+        if (!code) return;
+        const checkResp = await fetch("/api/download_check", { headers: accessHeaders(code) });
+        if (handleAccessDenied(checkResp)) return;
+        const checkData = await checkResp.json();
+        if (checkData.code === 429) {
+            showToast(checkData.msg, "error");
+            return;
+        }
+
+        showToast("开始下载，请稍候...");
+        const url = withAccessCode(`/api/download?download=true&t=${Date.now()}&url=${encodeURIComponent(currentVideoUrl)}`);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `douyin_video_${Date.now()}.mp4`;
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    };
+
+    const showDownloadOptions = () => {
+        if (!currentVideoUrl) return;
+        const existing = document.getElementById("downloadOptionsOverlay");
+        if (existing) {
+            existing.remove();
+        }
+
+        const overlay = document.createElement("div");
+        overlay.id = "downloadOptionsOverlay";
+        overlay.className = "modal-overlay active";
+        overlay.innerHTML = `
+            <div class="download-modal">
+                <h3>下载选项</h3>
+                <p>手机浏览器可能只会打开视频预览。可以复制视频链接到浏览器或下载器；如直链不可用，再使用服务器下载。</p>
+                <div class="download-modal-actions">
+                    <button class="secondary-btn" data-action="open">打开视频</button>
+                    <button class="tertiary-btn" data-action="copy">复制链接</button>
+                    <button class="tertiary-btn" data-action="proxy">服务器下载</button>
+                </div>
+                <button class="close-modal" data-action="close">关闭</button>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        overlay.addEventListener("click", async (event) => {
+            const action = event.target?.dataset?.action;
+            if (event.target === overlay || action === "close") {
+                overlay.remove();
+                return;
+            }
+            if (action === "open") {
+                openDirectVideo();
+                return;
+            }
+            if (action === "copy") {
+                await copyVideoLink();
+                return;
+            }
+            if (action === "proxy") {
+                try {
+                    await startProxyDownload();
+                } catch (e) {
+                    showToast("下载前置检查失败或网络错误", "error");
+                }
+            }
+        });
+    };
+
 
 
     downloadBtn.addEventListener("click", async () => {
@@ -117,8 +301,12 @@ document.addEventListener("DOMContentLoaded", () => {
         downloadBtn.disabled = true;
 
         try {
+            const code = await requestAccessCode();
+            if (!code) return;
+
             // 预检今天是否还有下载额度
-            const checkResp = await fetch("/api/download_check");
+            const checkResp = await fetch("/api/download_check", { headers: accessHeaders(code) });
+            if (handleAccessDenied(checkResp)) return;
             const checkData = await checkResp.json();
             if (checkData.code === 429) {
                 showToast(checkData.msg, "error");
@@ -127,7 +315,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             // 额度正常，继续真实的下载逻辑
             showToast("开始下载，请稍候...");
-            const url = `/api/download?download=true&t=${Date.now()}&url=${encodeURIComponent(currentVideoUrl)}`;
+            const url = withAccessCode(`/api/download?download=true&t=${Date.now()}&url=${encodeURIComponent(currentVideoUrl)}`);
             const link = document.createElement("a");
             link.href = url;
             link.download = `douyin_video_${Date.now()}.mp4`;
