@@ -11,6 +11,7 @@ from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
 import threading
+import traceback
 
 import httpx
 from fastapi import FastAPI, Request
@@ -157,6 +158,124 @@ def normalize_url(url: str | None) -> str | None:
     return html.unescape(url).replace("\\u002F", "/").replace("\\/", "/").replace("playwm", "play")
 
 
+# ttwid Cookie 缓存与锁
+_cached_ttwid = ""
+_ttwid_lock = asyncio.Lock()
+
+
+async def get_or_register_ttwid() -> str:
+    """
+    注册并获取字节跳动的 ttwid Cookie，作为游客访问的凭证
+    """
+    global _cached_ttwid
+    async with _ttwid_lock:
+        if _cached_ttwid:
+            return _cached_ttwid
+
+        url = "https://ttwid.bytedance.com/ttwid/union/register/"
+        payload = {
+            "region": "cn",
+            "aid": 1768,
+            "needFid": False,
+            "service": "www.douyin.com",
+            "migrate_info": {"ticket": "", "source": "node"}
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": UA_PC,
+        }
+        try:
+            resp = await app.state.client_follow.post(url, json=payload, headers=headers)
+            ttwid = resp.cookies.get("ttwid")
+            if not ttwid:
+                set_cookies = resp.headers.get_list("set-cookie")
+                for sc in set_cookies:
+                    if "ttwid=" in sc:
+                        ttwid = sc.split("ttwid=")[1].split(";")[0].strip()
+            if ttwid:
+                _cached_ttwid = ttwid
+            return _cached_ttwid or ""
+        except Exception:
+            traceback.print_exc()
+            return ""
+
+
+def find_video_url_in_json(data: dict | list) -> list[str]:
+    """
+    递归在 JSON 数据中查找所有符合抖音视频播放地址特征的链接
+    """
+    urls = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, (dict, list)):
+                urls.extend(find_video_url_in_json(v))
+            elif isinstance(v, str):
+                if "aweme.snssdk.com/aweme/v1/play" in v or "douyin.com/aweme/v1/play" in v:
+                    urls.append(v)
+    elif isinstance(data, list):
+        for item in data:
+            urls.extend(find_video_url_in_json(item))
+    return urls
+
+
+def find_cover_url_in_json(data: dict | list) -> list[str]:
+    """
+    递归在 JSON 数据中查找符合图片资源特征的链接作为封面
+    """
+    urls = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, (dict, list)):
+                urls.extend(find_cover_url_in_json(v))
+            elif isinstance(v, str):
+                if "byteimg.com" in v and ("/tos-cn-i-" in v or "/obj/" in v):
+                    urls.append(v)
+    elif isinstance(data, list):
+        for item in data:
+            urls.extend(find_cover_url_in_json(item))
+    return urls
+
+
+def find_desc_in_json(data: dict | list) -> str | None:
+    """
+    递归在 JSON 数据中查找视频的标题或描述
+    """
+    if isinstance(data, dict):
+        if "aweme_detail" in data and isinstance(data["aweme_detail"], dict):
+            desc = data["aweme_detail"].get("desc")
+            if desc:
+                return desc
+        for k, v in data.items():
+            if k == "desc" and isinstance(v, str) and v.strip():
+                return v
+            if isinstance(v, (dict, list)):
+                res = find_desc_in_json(v)
+                if res:
+                    return res
+    elif isinstance(data, list):
+        for item in data:
+            res = find_desc_in_json(item)
+            if res:
+                return res
+    return None
+
+
+def extract_data_from_html(html_text: str) -> dict | None:
+    """
+    从长链 HTML 页面中提取 RENDER_DATA，并进行 URL 解码和 JSON 解析
+    """
+    import urllib.parse
+    import json
+    match = re.search(r'<script id="RENDER_DATA" type="application/json">([^<]+)</script>', html_text)
+    if not match:
+        return None
+    try:
+        decoded_str = urllib.parse.unquote(match.group(1))
+        return json.loads(decoded_str)
+    except Exception:
+        return None
+
+
 def load_cookie_str() -> str:
     try:
         return Path("douyin_cookie_str.txt").read_text(encoding="utf-8").strip()
@@ -178,7 +297,8 @@ def parse_cookie_header(cookie_str: str) -> dict[str, str]:
 def extract_aweme_id(text: str | None) -> str | None:
     if not text:
         return None
-    for pattern in (r"/share/video/(\d+)", r"/video/(\d+)", r'"aweme_id"\s*:\s*"(\d+)"'):
+    # 增加对 /note/ 图文类型的支持
+    for pattern in (r"/share/video/(\d+)", r"/video/(\d+)", r"/note/(\d+)", r'"aweme_id"\s*:\s*"(\d+)"'):
         m = re.search(pattern, text)
         if m:
             return m.group(1)
@@ -399,17 +519,32 @@ async def quick_parse_from_input_url(input_url: str, cookies: dict[str, str] | N
 
 
 async def get_aweme_id_from_short_redirect(input_url: str, cookies: dict[str, str] | None = None) -> str | None:
+    # 动态注册获取 ttwid，避免因为没有 Cookie 被重定向回首页
+    auto_ttwid = await get_or_register_ttwid()
+    req_cookies = {}
+    if auto_ttwid:
+        req_cookies["ttwid"] = auto_ttwid
+    if cookies:
+        req_cookies.update(cookies)
+
+    headers = {
+        "User-Agent": UA_PC,
+        "Referer": REFERER,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
     try:
         resp = await app.state.client_no_redirect.get(
             input_url,
-            headers={"User-Agent": UA_PC, "Referer": REFERER},
-            cookies=cookies,
+            headers=headers,
+            cookies=req_cookies,
             timeout=6.0,
         )
     except Exception:
         return None
 
-    for candidate in (input_url, str(resp.url), resp.headers.get("location", "")):
+    location = resp.headers.get("location", "")
+    for candidate in (input_url, str(resp.url), location):
         aweme_id = extract_aweme_id(candidate)
         if aweme_id:
             return aweme_id
@@ -440,12 +575,57 @@ async def query_item_detail_payload(aweme_id: str, cookies: dict[str, str] | Non
 
 
 async def parse_with_aweme_id(aweme_id: str, cookies: dict[str, str] | None = None) -> dict | None:
+    # 获取动态注册的 ttwid
+    auto_ttwid = await get_or_register_ttwid()
+    req_cookies = {}
+    if auto_ttwid:
+        req_cookies["ttwid"] = auto_ttwid
+    if cookies:
+        req_cookies.update(cookies)
+
+    headers = {
+        "User-Agent": UA_PC,
+        "Referer": REFERER,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
+
+    # 优先方案：爬取长链接视频详情网页获取其 RENDER_DATA (免签名)
+    video_url = f"https://www.douyin.com/video/{aweme_id}"
+    try:
+        resp = await app.state.client_follow.get(
+            video_url,
+            headers=headers,
+            cookies=req_cookies,
+            timeout=10.0,
+        )
+        if resp.status_code == 200 and resp.text:
+            data_dict = extract_data_from_html(resp.text)
+            if data_dict:
+                video_urls = find_video_url_in_json(data_dict)
+                cover_urls = find_cover_url_in_json(data_dict)
+                title = find_desc_in_json(data_dict)
+                if video_urls:
+                    play_url = normalize_url(video_urls[0])
+                    cover_url = cover_urls[0] if cover_urls else ""
+                    return build_parse_success(
+                        aweme_id,
+                        play_url,
+                        "html-render",
+                        cover_url=cover_url,
+                        title=title
+                    )
+    except Exception:
+        traceback.print_exc()
+        pass
+
+    # 次选备用：旧版 iesdouyin 网页端获取
     share_url = f"https://www.iesdouyin.com/share/video/{aweme_id}/"
     try:
         resp = await app.state.client_follow.get(
             share_url,
             headers={"User-Agent": UA_MOBILE, "Referer": REFERER},
-            cookies=cookies,
+            cookies=req_cookies,
             timeout=8.0,
         )
         if resp.status_code == 200 and resp.text:
@@ -455,9 +635,11 @@ async def parse_with_aweme_id(aweme_id: str, cookies: dict[str, str] | None = No
                 title = extract_title_from_html(resp.text, aweme_id)
                 return build_parse_success(aweme_id, play_url, "share-aweme", cover_url, title=title)
     except Exception:
+        traceback.print_exc()
         pass
 
-    payload = await query_item_detail_payload(aweme_id, cookies)
+    # 保底：调用 API 详情接口
+    payload = await query_item_detail_payload(aweme_id, req_cookies)
     if isinstance(payload, dict):
         video_url = extract_video_url_from_detail_payload(payload)
         if video_url:
@@ -603,7 +785,8 @@ async def _probe_mp4_head(upstream_url: str, cookies: dict[str, str], max_attemp
         resp = await _open_upstream_stream(upstream_url, cookies, "bytes=0-65535", max_attempts=2)
         if resp is None:
             continue
-        if not _is_video_content_type(resp.headers.get("content-type", "")):
+        content_type = resp.headers.get("content-type", "")
+        if not _is_video_content_type(content_type):
             await resp.aclose()
             continue
         first_chunk = b""
@@ -617,7 +800,8 @@ async def _probe_mp4_head(upstream_url: str, cookies: dict[str, str], max_attemp
             continue
         finally:
             await resp.aclose()
-        if _is_valid_mp4_head(first_chunk):
+        # 只要首帧检测为 MP4 头部，或者 Content-Type 明确是 video/mp4 格式即可通过验证
+        if _is_valid_mp4_head(first_chunk) or "video/mp4" in content_type.lower():
             return True
     return False
 
@@ -634,6 +818,8 @@ async def _download_to_temp_verified(
     cookies: dict[str, str],
     max_attempts: int = 10,
 ) -> Path:
+    # 确保临时工作文件夹一定存在，防止由于系统垃圾清理机制删除目录导致写入报错
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
     tmp_path = TMP_DIR / f"douyin_{uuid.uuid4().hex}.mp4.part"
     final_path = TMP_DIR / f"douyin_{uuid.uuid4().hex}.mp4"
     expected_total: int | None = None

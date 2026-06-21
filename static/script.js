@@ -11,7 +11,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const toast = document.getElementById("toast");
 
     const PARSE_TIMEOUT_MS = 45000;
-    const USE_DIRECT_MEDIA = true;
+    const USE_DIRECT_MEDIA = false;
     const ACCESS_CODE_KEY = "douyinAccessCode";
     let currentVideoUrl = "";
     let downloadInFlight = false;
