@@ -1,144 +1,123 @@
-# 抖音视频下载服务 (DouYin Download)
+# 抖音视频无水印下载工具 (DouYin Download)
 
-这是一个基于 FastAPI 开发的抖音分享链接解析器与视频下载网站。
+**简体中文** | [English](./README.en.md)
 
-目前生产环境部署信息：
+> 基于 FastAPI 与异步流式校验构建的抖音无水印视频本地解析与桌面下载工具，支持分享口令提取、页面在线预览与无水印高清直下。
 
-- **线上域名**：`https://douyin.lsh.indevs.in`
-- **后台服务名称**：`douyin-download.service`
-- **后端监听地址**：`127.0.0.1:8001`
-- **Cloudflare 隧道路由**：`douyin.lsh.indevs.in -> http://127.0.0.1:8001`
+![抖音视频下载工具界面预览](./assets/preview.jpg)
 
 ---
 
-## 功能特性
+## 核心特性
 
-- 支持解析抖音分享文案以及分享短链接。
-- 返回视频的标题、封面图片和可播放的视频无水印直链。
-- 支持页面内的视频在线预览播放（已解决跨域和防盗链限制）。
-- 支持直接打开或复制视频直链，以提升移动端用户的体验。
-- 支持服务端代理下载（当中转服务器不可用或直链限流时，可选用此功能进行下载）。
-- 仅在点击“下载保存”视频时进行访问码（ACCESS_CODE）的验证。
-- 限制单个 IP 每日最大下载保存次数为 10 次。
-- 限制单个视频文件最大下载体积为 300 MB。
-- 可选提供 `douyin_cookie_str.txt` 文件，在某些被风控的情况下可显著提高视频解析的可靠性。
+- **本地开箱即用**：免访问码、无每日次数限制，打开即用。
+- **桌面级托盘体验**：内置 `launcher.py` 系统托盘管理程序与 Edge/Chrome 独立应用窗口模式（默认专属端口 `8002`，避免与其他本地下载工具端口冲突）。
+- **多策略高速解析**：
+  - 自动从抖音分享文案中提取短链并完成重定向追踪；
+  - 动态注册匿名 `ttwid` 游客凭证，无需登录即可解析大多数公开视频与图文；
+  - 并发尝试网页 `RENDER_DATA` 解析、`iesdouyin` 页面嗅探与详情接口兜底，自动补全视频标题与封面。
+- **防盗链在线预览与断点续传下载**：
+  - 内置本地代理预览通道（支持 `Range` 分片加载）；
+  - 下载前自动探测 `ftyp` MP4 文件头，支持断点续传重试（单文件默认上限 `2 GB`），并在完成后自动清理临时文件。
+- **可选 Cookies 增强**：如遇极少数严格风控视频，可在项目根目录放入 `douyin_cookie_str.txt` 提升成功率。
 
 ---
 
-## 本地开发调试
+## 技术栈
 
-安装 `uv` 依赖管理工具并同步环境：
+- **后端框架**：Python `>= 3.12`、FastAPI、Uvicorn、HTTPX
+- **包与环境管理**：`uv`
+- **桌面托盘集成**：`pystray`、`Pillow`
+- **前端界面**：原生 HTML / CSS / JavaScript
+
+---
+
+## 本地运行指南
+
+### 1. 环境准备
+
+- **Python**：`>= 3.12`（推荐使用 [`uv`](https://docs.astral.sh/uv/) 自动配置 Python 与虚拟环境）
+
+### 2. 克隆仓库并安装依赖
 
 ```bash
+git clone https://github.com/GaryLee1314/douyin-download.git
+cd douyin-download
+
+# 同步依赖
 uv sync
 ```
 
-启动本地开发服务：
+### 3. 启动本地应用
+
+#### 方式一：桌面托盘模式启动（Windows 推荐）
+
+```powershell
+# 启动系统托盘常驻服务并自动打开独立应用窗口（默认端口 8002）
+uv run python launcher.py
+```
+
+也可以直接双击根目录的 **`抖音下载器.vbs`** 静默启动（无控制台黑框），或运行 **`创建桌面快捷方式.bat`** 在桌面生成【抖音视频下载】应用图标。
+
+#### 方式二：批处理脚本启动
+
+双击根目录的 **`启动本地服务.bat`**，在本地 `127.0.0.1:8001` 启动开发服务器并在浏览器打开。
+
+#### 方式三：命令行启动
 
 ```bash
-uv run uvicorn main:app --host 127.0.0.1 --port 8001 --reload
+uv run python -m uvicorn main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-在浏览器中打开：
-
-```text
-http://127.0.0.1:8001
-```
+启动后访问 `http://127.0.0.1:8001`（托盘模式为 `http://127.0.0.1:8002`）。
 
 ---
 
-## 环境变量配置
+## 本地可选配置
 
-在启动服务前，您可以通过配置环境变量来控制下载权限：
+### 使用 Cookies（可选）
 
-```text
-ACCESS_CODE=您的自定义访问码
-```
+**默认无需 Cookies**，程序会自动动态注册游客 `ttwid` 解析大部分公开视频。若遇到极少数需要登录态或严格风控的视频，可在项目根目录创建 `douyin_cookie_str.txt` 并填入浏览器中的 Cookie 字符串（该文件已被 `.gitignore` 忽略，仅在本地读取）。
 
-如果 `ACCESS_CODE` 留空或者未配置该环境变量，则系统将自动关闭下载视频时的访问码校验机制。
+### 环境变量
 
----
-
-## 接口 (API) 说明
-
-### 1. 解析抖音分享文案或链接
-- **接口地址**：`POST /api/parse`
-- **请求头**：`Content-Type: application/json`
-- **请求体**：
-  ```json
-  {"text": "需要解析的抖音分享文案或短网址"}
-  ```
-
-### 2. 检查当天剩余下载额度
-- **接口地址**：`GET /api/download_check`
-
-### 3. 通过服务端代理流下载或预览视频
-- **下载接口**：`GET /api/download?download=true&url=<视频直链>`
-- **预览接口**：`GET /api/download?download=false&url=<视频直链>`
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `MAX_DOWNLOAD_BYTES` | `2147483648` | 单次允许下载的最大文件体积（字节，默认 2 GB） |
 
 ---
 
-## 线上 Systemd 服务部署
+## 给 AI Agent 的使用声明与接入指南
 
-推荐的用户级 systemd 服务配置文件位于项目下的：
+本项目可作为本地工具链直接供各类 **AI Agent**（如 **Claude Code、OpenAI Codex、Manus、Muse、Cursor、OpenClaw** 等）调用，实现抖音无水印视频的自动化解析与本地保存。
 
-```text
-deploy/douyin-download.service
-```
+### 本地 HTTP API 调用流程
 
-在服务器上安装或更新该后台服务：
+启动本地服务（例如 `uv run python -m uvicorn main:app --host 127.0.0.1 --port 8002`）后，按以下两步调用即可：
 
-```bash
-# 创建用户级 systemd 配置目录
-mkdir -p ~/.config/systemd/user
-# 复制配置文件
-cp deploy/douyin-download.service ~/.config/systemd/user/douyin-download.service
-# 重新加载守护进程并运行服务
-systemctl --user daemon-reload
-systemctl --user enable --now douyin-download.service
-```
+1. **解析抖音分享文案或链接**
 
-如果希望在 SSH 断开连接或用户注销后，服务依然能够保持后台运行，请运行以下命令开启用户常驻：
+   ```http
+   POST http://127.0.0.1:8002/api/parse
+   Content-Type: application/json
 
-```bash
-sudo loginctl enable-linger "$USER"
-```
+   {
+     "text": "粘贴包含抖音链接的分享文案或短网址"
+   }
+   ```
 
----
+   返回 JSON 中的 `data.url` 为无水印播放直链，`data.title` 为视频标题，`data.cover` 为封面图地址。
 
-## Cloudflare Tunnel 穿透配置
+2. **下载无水印 MP4 到本地**
 
-Cloudflare 客户端隧道配置文件（Ingress）中应包含以下映射规则：
+   ```bash
+   curl -L "http://127.0.0.1:8002/api/download?download=true&url=<URL编码后的data.url>" -o output.mp4
+   ```
 
-```yaml
-- hostname: douyin.lsh.indevs.in
-  service: http://127.0.0.1:8001
-```
-
-并在 Cloudflare 控制台的 DNS 记录中，将域名 `douyin.lsh.indevs.in` 的 CNAME 代理指向对应的 Tunnel 隧道目标。
-
----
-
-## 服务器运行备注
-
-目前 Google Cloud VM 虚拟机的环境说明：
-
-- **项目所在目录**：`/home/li923745997/douyin-download`
-- **环境依赖**：由 `uv` 统一进行包管理与环境隔离。
-- **服务监听端口**：`8001`
-- **外网穿透**：通过与其它下载站点共享的相同 Cloudflare Tunnel 进程暴露在外网。
-
----
-
-## 安全防护控制
-
-- 限制只有输入正确的访问码才可以触发服务器端代理下载。
-- 对每个客户端 IP 实施每日下载次数额度限制。
-- 设定了 300 MB 的单次下载文件最大体积上限。
-- 建议在小内存的云服务器实例上，根据 systemd 限制配置保守的 CPU 与内存上限。
+   > 若仅需在线分片预览流，可将参数改为 `download=false`。
 
 ---
 
 ## 免责声明
 
-本项目仅供个人学术研究和开发测试使用。请在使用本工具下载媒体内容时，遵守当地法律法规，并确保您对下载的内容拥有合法的授权或使用权利。
+本项目仅供个人技术学习、研究与本地开发测试使用。请在使用过程中严格遵守相关平台服务条款及当地法律法规，确保对所下载内容拥有合法使用权限，切勿用于侵权或未授权商业分发。

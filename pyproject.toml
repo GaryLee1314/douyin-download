@@ -1,11 +1,13 @@
 [project]
-name = "douyindownload"
-version = "0.1.0"
-description = "Add your description here"
+name = "douyin-download"
+version = "0.2.0"
+description = "基于 FastAPI 与异步流校验的抖音无水印视频本地解析与桌面下载工具"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.135.1",
     "httpx>=0.28.1",
+    "pillow>=13.0.0",
+    "pystray>=0.19.5",
     "uvicorn>=0.42.0",
 ]

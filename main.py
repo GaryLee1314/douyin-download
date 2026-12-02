@@ -1,5 +1,4 @@
 import asyncio
-import hmac
 import html
 import os
 import re
@@ -8,9 +7,6 @@ import time
 import urllib.parse
 import uuid
 from pathlib import Path
-from datetime import datetime
-from collections import defaultdict
-import threading
 import traceback
 
 import httpx
@@ -63,45 +59,8 @@ FALLBACK_TITLE_PREFIX = "抖音作品_"
 app = FastAPI(title="抖音视频下载")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# 下载频次限制机制
-DAILY_LIMIT = 10
-MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
-ACCESS_CODE = os.getenv("ACCESS_CODE", "").strip()
-download_records: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-records_lock = threading.Lock()
-
-
-def require_access(request: Request) -> JSONResponse | None:
-    if not ACCESS_CODE:
-        return None
-    provided = (
-        request.headers.get("x-access-code")
-        or request.cookies.get("access_code")
-        or request.query_params.get("access_code")
-        or request.query_params.get("key")
-        or ""
-    )
-    if hmac.compare_digest(provided, ACCESS_CODE):
-        return None
-    return JSONResponse({"code": 401, "msg": "Access code required"}, status_code=401)
-
-def check_download_limit(ip: str) -> tuple[bool, int]:
-    today = datetime.now().strftime("%Y-%m-%d")
-    with records_lock:
-        if len(download_records) > 2:
-            to_del = [d for d in download_records if d != today]
-            for d in to_del:
-                del download_records[d]
-        count = download_records[today][ip]
-        if count >= DAILY_LIMIT:
-            return False, count
-        download_records[today][ip] += 1
-        return True, count + 1
-
-def check_only_limit(ip: str) -> bool:
-    today = datetime.now().strftime("%Y-%m-%d")
-    with records_lock:
-        return download_records[today][ip] < DAILY_LIMIT
+# 本地单文件大小安全上限（默认 2 GB，可通过环境变量覆盖）
+MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_BYTES", str(2048 * 1024 * 1024)))
 
 
 class ParseRequest(BaseModel):
@@ -851,7 +810,8 @@ async def _download_to_temp_verified(
             if expected_total > MAX_DOWNLOAD_BYTES:
                 await resp.aclose()
                 _safe_unlink(str(tmp_path))
-                raise RuntimeError("视频文件超过 300MB 上限，已停止下载")
+                limit_mb = MAX_DOWNLOAD_BYTES // (1024 * 1024)
+                raise RuntimeError(f"视频文件超过 {limit_mb}MB 上限，已停止下载")
 
         mode = "ab" if start_size > 0 and resp.status_code == 206 else "wb"
         try:
@@ -860,7 +820,8 @@ async def _download_to_temp_verified(
                     if chunk:
                         f.write(chunk)
                         if f.tell() > MAX_DOWNLOAD_BYTES:
-                            raise RuntimeError("视频文件超过 300MB 上限，已停止下载")
+                            limit_mb = MAX_DOWNLOAD_BYTES // (1024 * 1024)
+                            raise RuntimeError(f"视频文件超过 {limit_mb}MB 上限，已停止下载")
         except RuntimeError:
             await resp.aclose()
             _safe_unlink(str(tmp_path))
@@ -907,28 +868,8 @@ async def parse_video(req: ParseRequest, request: Request):
     return JSONResponse({"code": -1, "msg": "解析失败，请稍后重试或更新 Cookie"}, status_code=502)
 
 
-@app.get("/api/download_check")
-async def download_check(request: Request):
-    denied = require_access(request)
-    if denied:
-        return denied
-
-    client_ip = request.client.host if request.client else "unknown"
-    fw = request.headers.get("x-forwarded-for")
-    if fw:
-        client_ip = fw.split(",")[0].strip()
-        
-    if not check_only_limit(client_ip):
-         return JSONResponse({"code": 429, "msg": f"今日下载保存次数已达 {DAILY_LIMIT} 次上限，请明天再来~"}, status_code=429)
-    return JSONResponse({"code": 0, "msg": "ok"})
-
-
 @app.get("/api/download")
 async def download_video(request: Request, url: str, download: bool = True):
-    denied = require_access(request)
-    if denied:
-        return denied
-
     if not url:
         return JSONResponse({"code": 400, "msg": "URL 不能为空"}, status_code=400)
     parsed = urllib.parse.urlparse(url)
@@ -938,15 +879,6 @@ async def download_video(request: Request, url: str, download: bool = True):
     cookies = parse_cookie_header(load_cookie_str())
 
     if download:
-        client_ip = request.client.host if request.client else "unknown"
-        fw = request.headers.get("x-forwarded-for")
-        if fw:
-            client_ip = fw.split(",")[0].strip()
-
-        allowed, _ = check_download_limit(client_ip)
-        if not allowed:
-            return JSONResponse({"code": 429, "msg": f"今日下载保存次数已达 {DAILY_LIMIT} 次上限，请明天再来~"}, status_code=429)
-
         try:
             temp_file = await _download_to_temp_verified(url, cookies, max_attempts=10)
         except Exception as e:
@@ -996,4 +928,4 @@ async def get_favicon():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    uvicorn.run(app, host="127.0.0.1", port=8001)

@@ -1,7 +1,0 @@
-tunnel: 797d0138-e4ad-4330-9fdc-0feae5bc9619
-credentials-file: /home/li923745997/.cloudflared/797d0138-e4ad-4330-9fdc-0feae5bc9619.json
-
-ingress:
-  - hostname: douyin.lsh.indevs.in
-    service: http://127.0.0.1:8001
-  - service: http_status:404
