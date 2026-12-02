@@ -19,7 +19,7 @@
 - **Anti-Hotlink Preview & Verified Downloads**:
   - Built-in local proxy preview endpoint supporting HTTP `Range` streaming;
   - Probes `ftyp` MP4 file headers and supports resumable downloads with automatic retries (up to 2 GB per file by default) and temporary file cleanup.
-- **Optional Cookies Enhancement**: You may optionally place `douyin_cookie_str.txt` in the project root for heavily rate-limited or login-gated content.
+- **Zero-Cookie Local Workflow**: No manual browser cookie extraction required—works out of the box with automatic anonymous guest credentials.
 
 ---
 
@@ -74,10 +74,6 @@ Open `http://127.0.0.1:8001` (or `http://127.0.0.1:8002` in tray mode).
 ---
 
 ## Optional Local Configuration
-
-### Using Cookies (Optional)
-
-**No Cookies Required by Default**: Guest `ttwid` credentials are registered automatically for most public videos. For strictly gated links, create `douyin_cookie_str.txt` in the project root with your browser cookie string (ignored by `.gitignore`, read locally only).
 
 ### Environment Variables
 

@@ -235,24 +235,6 @@ def extract_data_from_html(html_text: str) -> dict | None:
         return None
 
 
-def load_cookie_str() -> str:
-    try:
-        return Path("douyin_cookie_str.txt").read_text(encoding="utf-8").strip()
-    except Exception:
-        return ""
-
-
-def parse_cookie_header(cookie_str: str) -> dict[str, str]:
-    if not cookie_str:
-        return {}
-    cookies: dict[str, str] = {}
-    for pair in re.split(r";\s*", cookie_str):
-        if "=" in pair:
-            k, v = pair.split("=", 1)
-            cookies[k.strip()] = v.strip()
-    return cookies
-
-
 def extract_aweme_id(text: str | None) -> str | None:
     if not text:
         return None
@@ -455,12 +437,11 @@ async def first_success(coros: list) -> dict | str | None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def quick_parse_from_input_url(input_url: str, cookies: dict[str, str] | None = None) -> dict | None:
+async def quick_parse_from_input_url(input_url: str) -> dict | None:
     try:
         resp = await app.state.client_follow.get(
             input_url,
             headers={"User-Agent": UA_MOBILE, "Referer": REFERER},
-            cookies=cookies,
             timeout=9.0,
         )
     except Exception:
@@ -477,14 +458,10 @@ async def quick_parse_from_input_url(input_url: str, cookies: dict[str, str] | N
     return build_parse_success(aweme_id, play_url, "share-fast", cover_url, title=title)
 
 
-async def get_aweme_id_from_short_redirect(input_url: str, cookies: dict[str, str] | None = None) -> str | None:
-    # 动态注册获取 ttwid，避免因为没有 Cookie 被重定向回首页
+async def get_aweme_id_from_short_redirect(input_url: str) -> str | None:
+    # 动态注册获取游客 ttwid，避免因为没有访客凭证被重定向回首页
     auto_ttwid = await get_or_register_ttwid()
-    req_cookies = {}
-    if auto_ttwid:
-        req_cookies["ttwid"] = auto_ttwid
-    if cookies:
-        req_cookies.update(cookies)
+    req_cookies = {"ttwid": auto_ttwid} if auto_ttwid else None
 
     headers = {
         "User-Agent": UA_PC,
@@ -533,14 +510,10 @@ async def query_item_detail_payload(aweme_id: str, cookies: dict[str, str] | Non
     return None
 
 
-async def parse_with_aweme_id(aweme_id: str, cookies: dict[str, str] | None = None) -> dict | None:
-    # 获取动态注册的 ttwid
+async def parse_with_aweme_id(aweme_id: str) -> dict | None:
+    # 仅使用自动注册的游客 ttwid，不依赖任何本地账号 Cookie
     auto_ttwid = await get_or_register_ttwid()
-    req_cookies = {}
-    if auto_ttwid:
-        req_cookies["ttwid"] = auto_ttwid
-    if cookies:
-        req_cookies.update(cookies)
+    req_cookies = {"ttwid": auto_ttwid} if auto_ttwid else None
 
     headers = {
         "User-Agent": UA_PC,
@@ -612,7 +585,6 @@ async def enrich_title_from_request_or_detail(
     data_block: dict,
     request_text: str,
     input_url: str,
-    cookie_map: dict[str, str],
 ) -> None:
     current_title = data_block.get("title")
     if not is_fallback_title(current_title):
@@ -634,9 +606,7 @@ async def enrich_title_from_request_or_detail(
     if not aweme_id:
         return
 
-    payload = await query_item_detail_payload(aweme_id, cookie_map or None)
-    if payload is None and cookie_map:
-        payload = await query_item_detail_payload(aweme_id, None)
+    payload = await query_item_detail_payload(aweme_id)
     if not isinstance(payload, dict):
         return
 
@@ -645,22 +615,14 @@ async def enrich_title_from_request_or_detail(
         data_block["title"] = detail_title
 
 
-async def parse_by_aweme_strategy(input_url: str, cookie_map: dict[str, str]) -> dict | None:
+async def parse_by_aweme_strategy(input_url: str) -> dict | None:
     aweme_id = extract_aweme_id(input_url)
     if not aweme_id:
-        id_tasks = [get_aweme_id_from_short_redirect(input_url, None)]
-        if cookie_map:
-            id_tasks.append(get_aweme_id_from_short_redirect(input_url, cookie_map))
-        id_result = await first_success(id_tasks)
-        aweme_id = id_result if isinstance(id_result, str) else None
+        aweme_id = await get_aweme_id_from_short_redirect(input_url)
     if not aweme_id:
         return None
 
-    parse_tasks = [parse_with_aweme_id(aweme_id, None)]
-    if cookie_map:
-        parse_tasks.append(parse_with_aweme_id(aweme_id, cookie_map))
-    result = await first_success(parse_tasks)
-    return result if isinstance(result, dict) else None
+    return await parse_with_aweme_id(aweme_id)
 
 
 def _build_upstream_headers(range_header: str | None = None) -> dict[str, str]:
@@ -710,7 +672,6 @@ def _parse_total_size(status_code: int, headers: httpx.Headers) -> int | None:
 
 async def _open_upstream_stream(
     upstream_url: str,
-    cookies: dict[str, str],
     range_header: str | None,
     max_attempts: int,
 ) -> httpx.Response | None:
@@ -722,7 +683,6 @@ async def _open_upstream_stream(
                 "GET",
                 upstream_url,
                 headers=_build_upstream_headers(retry_range),
-                cookies=cookies,
             )
             resp = await app.state.client_stream.send(req, stream=True)
             if resp.status_code in (200, 206):
@@ -739,9 +699,9 @@ async def _open_upstream_stream(
     return None
 
 
-async def _probe_mp4_head(upstream_url: str, cookies: dict[str, str], max_attempts: int = 3) -> bool:
+async def _probe_mp4_head(upstream_url: str, max_attempts: int = 3) -> bool:
     for _ in range(max_attempts):
-        resp = await _open_upstream_stream(upstream_url, cookies, "bytes=0-65535", max_attempts=2)
+        resp = await _open_upstream_stream(upstream_url, "bytes=0-65535", max_attempts=2)
         if resp is None:
             continue
         content_type = resp.headers.get("content-type", "")
@@ -774,7 +734,6 @@ def _safe_unlink(path_str: str):
 
 async def _download_to_temp_verified(
     upstream_url: str,
-    cookies: dict[str, str],
     max_attempts: int = 10,
 ) -> Path:
     # 确保临时工作文件夹一定存在，防止由于系统垃圾清理机制删除目录导致写入报错
@@ -789,12 +748,12 @@ async def _download_to_temp_verified(
         range_header = f"bytes={start_size}-" if start_size > 0 else None
 
         if start_size == 0:
-            ok = await _probe_mp4_head(current_url, cookies, max_attempts=2)
+            ok = await _probe_mp4_head(current_url, max_attempts=2)
             if not ok:
                 await asyncio.sleep(0.35)
                 continue
 
-        resp = await _open_upstream_stream(current_url, cookies, range_header, max_attempts=2)
+        resp = await _open_upstream_stream(current_url, range_header, max_attempts=2)
         if resp is None:
             await asyncio.sleep(0.35)
             continue
@@ -849,23 +808,19 @@ async def parse_video(req: ParseRequest, request: Request):
     if not input_url:
         return JSONResponse({"code": 400, "msg": "未在文本中找到有效分享链接"}, status_code=400)
 
-    cookie_map = parse_cookie_header(load_cookie_str())
-    quick_tasks = [quick_parse_from_input_url(input_url, None)]
-    if cookie_map:
-        quick_tasks.append(quick_parse_from_input_url(input_url, cookie_map))
-
+    # 全程无本地账号 Cookie 解析，并发结合短链直解析与自动游客 ttwid 策略
     data = await first_success(
         [
-            first_success(quick_tasks),
-            parse_by_aweme_strategy(input_url, cookie_map),
+            quick_parse_from_input_url(input_url),
+            parse_by_aweme_strategy(input_url),
         ]
     )
 
     if isinstance(data, dict) and data.get("code") == 0:
         data_block = data.get("data") or {}
-        await enrich_title_from_request_or_detail(data_block, req.text, input_url, cookie_map)
+        await enrich_title_from_request_or_detail(data_block, req.text, input_url)
         return JSONResponse(data)
-    return JSONResponse({"code": -1, "msg": "解析失败，请稍后重试或更新 Cookie"}, status_code=502)
+    return JSONResponse({"code": -1, "msg": "解析失败，请稍后重试"}, status_code=502)
 
 
 @app.get("/api/download")
@@ -876,11 +831,9 @@ async def download_video(request: Request, url: str, download: bool = True):
     if parsed.scheme not in {"http", "https"}:
         return JSONResponse({"code": 400, "msg": "URL 格式不正确，仅支持 http/https"}, status_code=400)
 
-    cookies = parse_cookie_header(load_cookie_str())
-
     if download:
         try:
-            temp_file = await _download_to_temp_verified(url, cookies, max_attempts=10)
+            temp_file = await _download_to_temp_verified(url, max_attempts=10)
         except Exception as e:
             return JSONResponse({"code": 502, "msg": str(e)}, status_code=502)
         return FileResponse(
@@ -891,7 +844,7 @@ async def download_video(request: Request, url: str, download: bool = True):
         )
 
     upstream_range = request.headers.get("range") or PREVIEW_BOOTSTRAP_RANGE
-    resp = await _open_upstream_stream(url, cookies, upstream_range, max_attempts=3)
+    resp = await _open_upstream_stream(url, upstream_range, max_attempts=3)
     if resp is None:
         return JSONResponse({"code": 502, "msg": "目标视频源暂时不可用，请重试"}, status_code=502)
     if not _is_video_content_type(resp.headers.get("content-type", "")):
